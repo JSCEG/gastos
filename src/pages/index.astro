@@ -1,0 +1,156 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Icon from '../components/Icons.astro';
+import { MonthlyTrend, ByServiceBar, ByServicePie } from '../components/DashboardCharts.tsx';
+import { db } from '../lib/db';
+
+const periodoActual = new Date().toISOString().slice(0, 7);
+const anio = periodoActual.slice(0, 4);
+
+const totalMes = (db.prepare(`SELECT COALESCE(SUM(p.monto),0) as t FROM pagos p JOIN servicios s ON s.id=p.servicio_id WHERE p.periodo=? AND p.estado='pagado' AND s.naturaleza='gasto'`).get(periodoActual) as any).t as number;
+const totalAnio = (db.prepare(`SELECT COALESCE(SUM(p.monto),0) as t FROM pagos p JOIN servicios s ON s.id=p.servicio_id WHERE p.periodo LIKE ? AND p.estado='pagado' AND s.naturaleza='gasto'`).get(anio + '%') as any).t as number;
+const prestado = (db.prepare(`SELECT COALESCE(SUM(p.monto),0) as t FROM pagos p JOIN servicios s ON s.id=p.servicio_id WHERE s.naturaleza='prestamo_otorgado'`).get() as any).t as number;
+const deudaTotal = (db.prepare(`SELECT COALESCE(SUM(s.monto_objetivo),0) as t FROM servicios s WHERE s.naturaleza='deuda_propia'`).get() as any).t as number;
+const deudaPagada = (db.prepare(`SELECT COALESCE(SUM(p.monto),0) as t FROM pagos p JOIN servicios s ON s.id=p.servicio_id WHERE s.naturaleza='deuda_propia' AND p.estado='pagado'`).get() as any).t as number;
+const pendientes = (db.prepare(`SELECT COUNT(*) as c FROM pagos WHERE estado='pendiente'`).get() as any).c as number;
+const numPagos = (db.prepare(`SELECT COUNT(*) as c FROM pagos`).get() as any).c as number;
+
+const ultimos = db.prepare(`
+  SELECT p.*, s.nombre as servicio_nombre, s.naturaleza FROM pagos p
+  JOIN servicios s ON s.id=p.servicio_id ORDER BY p.fecha_pago DESC LIMIT 6
+`).all() as any[];
+
+const porServicio = db.prepare(`
+  SELECT s.id, s.nombre, COALESCE(SUM(p.monto),0) as total
+  FROM servicios s LEFT JOIN pagos p ON p.servicio_id=s.id
+  WHERE s.activo=1 AND s.naturaleza='gasto'
+  GROUP BY s.id HAVING total > 0 ORDER BY total DESC
+`).all() as any[];
+
+const porMes = db.prepare(`
+  SELECT periodo, SUM(p.monto) as total FROM pagos p
+  JOIN servicios s ON s.id=p.servicio_id
+  WHERE p.estado='pagado' AND s.naturaleza='gasto'
+  GROUP BY periodo ORDER BY periodo ASC
+`).all() as any[];
+
+const fmt = (n: number) => '$' + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+const iconBg = (color: string) => `background: linear-gradient(135deg, ${color}33, ${color}11); color: ${color};`;
+
+function servIcon(nombre: string) {
+  const n = nombre.toLowerCase();
+  if (n.includes('gas')) return '🔥';
+  if (n.includes('agua')) return '💧';
+  if (n.includes('luz') || n.includes('cfe')) return '⚡';
+  if (n.includes('internet')) return '🌐';
+  if (n.includes('renta')) return '🏠';
+  if (n.includes('klga')) return '💜';
+  if (n.includes('jesús') || n.includes('jesus') || n.includes('préstamo')) return '🤝';
+  if (n.includes('tenencia') || n.includes('carro')) return '🚗';
+  if (n.includes('póliza') || n.includes('depósito')) return '📋';
+  return '💸';
+}
+---
+<Layout title="Dashboard">
+  <!-- Hero -->
+  <div class="flex items-start justify-between mb-6 gap-3">
+    <div>
+      <p class="text-xs uppercase tracking-wider text-humo font-medium">Periodo {periodoActual}</p>
+      <h2 class="text-3xl md:text-4xl font-display font-bold tracking-tight mt-1">Dashboard</h2>
+    </div>
+    <a href="/pagos" class="btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 text-sm">
+      <Icon name="plus" class="w-4 h-4" />
+      <span>Nuevo pago</span>
+    </a>
+  </div>
+
+  <!-- KPI cards -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+    <div class="card p-4">
+      <div class="flex items-start justify-between mb-2">
+        <span class="text-[10px] uppercase tracking-wider text-humo font-semibold">Mes</span>
+        <span class="icon-tile w-9 h-9" style={iconBg('#00D4B5')}><Icon name="wallet" class="w-4 h-4" /></span>
+      </div>
+      <div class="text-xl md:text-2xl font-display font-bold truncate">{fmt(totalMes)}</div>
+    </div>
+    <div class="card p-4">
+      <div class="flex items-start justify-between mb-2">
+        <span class="text-[10px] uppercase tracking-wider text-humo font-semibold">Año {anio}</span>
+        <span class="icon-tile w-9 h-9" style={iconBg('#7C6CF4')}><Icon name="trend" class="w-4 h-4" /></span>
+      </div>
+      <div class="text-xl md:text-2xl font-display font-bold truncate">{fmt(totalAnio)}</div>
+    </div>
+    <div class="card p-4" style="background: linear-gradient(135deg, #F5F3FF, #ffffff);">
+      <div class="flex items-start justify-between mb-2">
+        <span class="text-[10px] uppercase tracking-wider font-semibold" style="color: #7C6CF4;">Presté</span>
+        <span class="icon-tile w-9 h-9" style={iconBg('#7C6CF4')}><Icon name="arrowUp" class="w-4 h-4" /></span>
+      </div>
+      <div class="text-xl md:text-2xl font-display font-bold truncate" style="color: #4338CA;">{fmt(prestado)}</div>
+    </div>
+    <div class="card p-4" style="background: linear-gradient(135deg, #FFF1EB, #ffffff);">
+      <div class="flex items-start justify-between mb-2">
+        <span class="text-[10px] uppercase tracking-wider font-semibold" style="color: #FF8A65;">Mi deuda</span>
+        <span class="icon-tile w-9 h-9" style={iconBg('#FF8A65')}><Icon name="alert" class="w-4 h-4" /></span>
+      </div>
+      <div class="text-xl md:text-2xl font-display font-bold truncate" style="color: #C2410C;">{fmt(deudaTotal - deudaPagada)}</div>
+      {deudaTotal > 0 && <div class="text-[10px] text-humo mt-0.5">de {fmt(deudaTotal)}</div>}
+    </div>
+  </div>
+
+  {pendientes > 0 && (
+    <a href="/pagos" class="flex items-center gap-3 card p-4 mb-5 hover:shadow-md transition" style="background: linear-gradient(135deg, #FFF7ED, #ffffff); border-color: #FED7AA;">
+      <span class="icon-tile" style={iconBg('#FF8A65')}><Icon name="bell" class="w-5 h-5" /></span>
+      <div class="flex-1 text-sm">
+        <div class="font-semibold">{pendientes} pago{pendientes > 1 ? 's' : ''} pendiente{pendientes > 1 ? 's' : ''}</div>
+        <div class="text-xs text-humo">Revisa antes del próximo corte</div>
+      </div>
+      <Icon name="arrow" class="w-4 h-4 text-humo" />
+    </a>
+  )}
+
+  <!-- Charts -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 md:gap-4 mb-3 md:mb-4">
+    <section class="card p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-display font-bold text-sm">Tendencia mensual</h3>
+        <span class="text-[10px] uppercase tracking-wider text-humo">{anio}</span>
+      </div>
+      {porMes.length > 0 ? <MonthlyTrend client:visible data={porMes} /> : <p class="text-humo text-sm py-12 text-center">Sin datos</p>}
+    </section>
+    <section class="card p-5">
+      <h3 class="font-display font-bold text-sm mb-3">Por servicio (acumulado)</h3>
+      {porServicio.length > 0 ? <ByServiceBar client:visible data={porServicio} /> : <p class="text-humo text-sm py-12 text-center">Sin datos</p>}
+    </section>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 md:gap-4">
+    <section class="card p-5">
+      <h3 class="font-display font-bold text-sm mb-3">Distribución</h3>
+      {porServicio.length > 0 ? <ByServicePie client:visible data={porServicio} /> : <p class="text-humo text-sm py-12 text-center">Sin datos</p>}
+    </section>
+    <section class="card p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-display font-bold text-sm">Últimos pagos</h3>
+        <a href="/pagos" class="text-[11px] font-medium" style="color: var(--color-teal);">Ver todos</a>
+      </div>
+      <ul class="space-y-1">
+        {ultimos.map((p) => (
+          <li class="flex items-center gap-3 py-2 px-1 rounded-lg hover:bg-hielo transition">
+            <span class="icon-tile shrink-0">{servIcon(p.servicio_nombre)}</span>
+            <div class="flex-1 min-w-0">
+              <div class="font-medium text-sm flex items-center gap-1.5 flex-wrap">
+                <span class="truncate">{p.servicio_nombre}</span>
+                {p.naturaleza === 'deuda_propia' && <span class="px-1.5 py-0.5 rounded-full text-[9px] font-semibold" style="background: #FFF1EB; color: #C2410C;">Deuda</span>}
+                {p.naturaleza === 'prestamo_otorgado' && <span class="px-1.5 py-0.5 rounded-full text-[9px] font-semibold" style="background: #F5F3FF; color: #4338CA;">Presté</span>}
+              </div>
+              <div class="text-[11px] text-humo">{p.fecha_pago} · {p.estado}</div>
+            </div>
+            <span class="font-display font-bold text-sm whitespace-nowrap">{fmt(p.monto as number)}</span>
+          </li>
+        ))}
+        {ultimos.length === 0 && <li class="text-humo text-sm py-8 text-center">Sin pagos</li>}
+      </ul>
+    </section>
+  </div>
+</Layout>

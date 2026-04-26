@@ -1,0 +1,53 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+<Layout title="Reporte">
+  <div class="flex items-center justify-between mb-6">
+    <div>
+      <h2 class="text-3xl font-display font-bold tracking-tight">Reporte PDF</h2>
+      <p class="text-sm text-humo">Sync DB → MD → genera el PDF</p>
+    </div>
+    <div class="flex gap-2">
+      <button id="syncBtn" class="btn btn-teal">Sync MD</button>
+      <button id="buildBtn" class="btn btn-noche">Generar PDF</button>
+      <a id="dl" class="hidden btn btn-violeta" href="/api/pdf" download>Descargar</a>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="card overflow-hidden">
+      <div class="px-4 py-2 border-b border-[var(--color-claro)] bg-[var(--color-hielo)] text-xs font-semibold uppercase tracking-wider text-[var(--color-humo)]">Log</div>
+      <pre id="log" class="bg-slate-900 text-slate-100 p-4 text-xs h-[480px] overflow-auto m-0">Listo. Click Sync o Generar.</pre>
+    </div>
+    <div class="card overflow-hidden">
+      <div class="px-4 py-2 border-b border-[var(--color-claro)] bg-[var(--color-hielo)] text-xs font-semibold uppercase tracking-wider text-[var(--color-humo)]">Preview</div>
+      <iframe id="pdfPreview" class="w-full h-[480px]" src="/api/pdf"></iframe>
+    </div>
+  </div>
+
+  <script>
+    const log = document.getElementById('log')!;
+    const dl = document.getElementById('dl') as HTMLAnchorElement;
+    const preview = document.getElementById('pdfPreview') as HTMLIFrameElement;
+    const append = (s: string) => { log.textContent += '\n' + s; log.scrollTop = log.scrollHeight; };
+
+    document.getElementById('syncBtn')!.addEventListener('click', async () => {
+      append('▶ Sync MD...');
+      const r = await fetch('/api/sync-md', { method: 'POST' });
+      append('✓ ' + (await r.text()));
+    });
+    document.getElementById('buildBtn')!.addEventListener('click', async () => {
+      append('▶ Build PDF (puede tardar 10-30s)...');
+      const r = await fetch('/api/build-pdf', { method: 'POST' });
+      const j = await r.json();
+      append('exit=' + j.code);
+      if (j.out) append('STDOUT:\n' + j.out);
+      if (j.err) append('STDERR:\n' + j.err);
+      if (j.pdf) {
+        dl.classList.remove('hidden');
+        preview.src = '/api/pdf?t=' + Date.now();
+        append('✓ PDF listo en /api/pdf');
+      }
+    });
+  </script>
+</Layout>

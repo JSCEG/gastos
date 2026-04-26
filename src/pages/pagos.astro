@@ -1,0 +1,8 @@
+---
+import Layout from '../layouts/Layout.astro';
+import PagosManager from '../components/PagosManager.tsx';
+---
+<Layout title="Pagos">
+  <h2 class="text-2xl font-bold mb-4">Pagos</h2>
+  <PagosManager client:load />
+</Layout>

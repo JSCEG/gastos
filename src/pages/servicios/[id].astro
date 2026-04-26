@@ -1,0 +1,122 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { db } from '../../lib/db';
+import { resolvePreview } from '../../lib/preview';
+import { MonthlyTrend } from '../../components/DashboardCharts.tsx';
+
+const { id } = Astro.params;
+const servicio = db.prepare('SELECT * FROM servicios WHERE id=?').get(id) as any;
+if (!servicio) return Astro.redirect('/servicios');
+
+const pagos = db.prepare(`SELECT * FROM pagos WHERE servicio_id=? ORDER BY fecha_pago DESC`).all(id) as any[];
+
+const stats = db.prepare(`
+  SELECT COUNT(*) as n, COALESCE(SUM(monto),0) as total, COALESCE(AVG(monto),0) as prom,
+         COALESCE(MIN(monto),0) as min, COALESCE(MAX(monto),0) as max
+  FROM pagos WHERE servicio_id=? AND estado='pagado'
+`).get(id) as any;
+
+const porMes = db.prepare(`
+  SELECT periodo, SUM(monto) as total FROM pagos
+  WHERE servicio_id=? AND estado='pagado' GROUP BY periodo ORDER BY periodo ASC
+`).all(id) as any[];
+
+const fmt = (n: number) => '$' + Number(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+const pagosPrev = pagos.map((p) => ({
+  ...p,
+  recibo: resolvePreview(p.recibo_url),
+  transfer: resolvePreview(p.transfer_url),
+}));
+---
+<Layout title={servicio.nombre}>
+  <div class="flex items-center justify-between mb-6">
+    <div>
+      <a href="/servicios" class="text-xs text-humo hover:underline">← Servicios</a>
+      <h2 class="text-3xl font-display font-bold tracking-tight">{servicio.nombre}</h2>
+      <p class="text-sm text-humo">{servicio.categoria} · {servicio.periodicidad} {servicio.proveedor && `· ${servicio.proveedor}`}</p>
+    </div>
+    <a href={`/pagos?servicio=${servicio.id}`} class="btn btn-teal">+ Nuevo pago</a>
+  </div>
+
+  {servicio.monto_objetivo && (
+    <div class="card p-5 mb-4" style="background: linear-gradient(135deg, #FFF1EB, #ffffff); border-color: #FED7AA;">
+      <div class="flex justify-between items-center mb-2">
+        <h3 class="font-display font-bold" style="color: #C2410C;">Progreso de deuda</h3>
+        <span class="text-xs" style="color: #C2410C;">{fmt(stats.total)} / {fmt(servicio.monto_objetivo)}</span>
+      </div>
+      <div class="w-full rounded-full h-3 overflow-hidden" style="background: #FED7AA;">
+        <div class="h-3 rounded-full" style={`background: linear-gradient(90deg, #FF8A65, #F97316); width: ${Math.min(100, (stats.total / servicio.monto_objetivo) * 100).toFixed(1)}%`}></div>
+      </div>
+      <div class="flex justify-between mt-2 text-sm">
+        <span style="color: #C2410C;">Pagado: <strong>{fmt(stats.total)}</strong></span>
+        <span style="color: #C2410C;">Saldo: <strong>{fmt(servicio.monto_objetivo - stats.total)}</strong></span>
+        <span style="color: #C2410C;">{((stats.total / servicio.monto_objetivo) * 100).toFixed(1)}%</span>
+      </div>
+    </div>
+  )}
+
+  <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+    <div class="card p-4">
+      <div class="text-[11px] text-humo uppercase">Total pagado</div>
+      <div class="text-xl font-display font-bold">{fmt(stats.total)}</div>
+    </div>
+    <div class="card p-4">
+      <div class="text-[11px] text-humo uppercase"># Pagos</div>
+      <div class="text-xl font-display font-bold">{stats.n}</div>
+    </div>
+    <div class="card p-4">
+      <div class="text-[11px] text-humo uppercase">Promedio</div>
+      <div class="text-xl font-display font-bold">{fmt(stats.prom)}</div>
+    </div>
+    <div class="card p-4">
+      <div class="text-[11px] text-humo uppercase">Mínimo</div>
+      <div class="text-xl font-display font-bold">{fmt(stats.min)}</div>
+    </div>
+    <div class="card p-4">
+      <div class="text-[11px] text-humo uppercase">Máximo</div>
+      <div class="text-xl font-display font-bold">{fmt(stats.max)}</div>
+    </div>
+  </div>
+
+  <section class="card p-5 mb-6">
+    <h3 class="font-display font-bold mb-3 text-sm">Tendencia</h3>
+    {porMes.length > 0
+      ? <MonthlyTrend client:load data={porMes} />
+      : <p class="text-humo text-sm py-12 text-center">Sin datos</p>}
+  </section>
+
+  <h3 class="font-display font-bold mb-3">Historial de pagos ({pagos.length})</h3>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    {pagosPrev.map((p) => (
+      <article class="card overflow-hidden">
+        <header class="px-4 py-3 border-b border-[var(--color-claro)] flex justify-between items-center">
+          <div>
+            <div class="font-display text-lg font-bold">{fmt(p.monto)}</div>
+            <div class="text-xs text-humo">{p.fecha_pago} · {p.periodo}</div>
+          </div>
+          <span class={`badge ${p.estado==='pagado'?'badge-teal':p.estado==='pendiente'?'badge-coral':'badge-humo'}`}>{p.estado}</span>
+        </header>
+        {p.descripcion && <p class="px-4 pt-3 text-sm">{p.descripcion}</p>}
+        {p.notas && <p class="px-4 pt-1 text-xs text-humo italic">{p.notas}</p>}
+        <div class="grid grid-cols-2 gap-2 p-3">
+          <div>
+            <div class="text-[10px] uppercase text-humo mb-1">Recibo</div>
+            {p.recibo.kind === 'image' && <a href={p.recibo.href} target="_blank"><img src={p.recibo.src} class="w-full h-32 object-cover rounded-xl border border-[var(--color-claro)] hover:opacity-80" loading="lazy" /></a>}
+            {p.recibo.kind === 'pdf' && <a href={p.recibo.href} target="_blank" class="block rounded-xl h-32 flex flex-col items-center justify-center text-xs hover:opacity-80" style="background: var(--color-coral-soft); color: #C2410C;"><span class="text-2xl">📄</span><span>{p.recibo.label}</span></a>}
+            {p.recibo.kind === 'external' && <a href={p.recibo.href} target="_blank" class="block rounded-xl h-32 flex flex-col items-center justify-center text-xs hover:opacity-80" style="background: var(--color-violeta-soft); color: #4338CA;"><span class="text-2xl">🔗</span><span>{p.recibo.label}</span></a>}
+            {p.recibo.kind === 'none' && <div class="bg-[var(--color-hielo)] border border-dashed border-[var(--color-claro)] rounded-xl h-32 flex items-center justify-center text-humo text-xs">sin recibo</div>}
+          </div>
+          <div>
+            <div class="text-[10px] uppercase text-humo mb-1">Transferencia</div>
+            {p.transfer.kind === 'image' && <a href={p.transfer.href} target="_blank"><img src={p.transfer.src} class="w-full h-32 object-cover rounded-xl border border-[var(--color-claro)] hover:opacity-80" loading="lazy" /></a>}
+            {p.transfer.kind === 'pdf' && <a href={p.transfer.href} target="_blank" class="block rounded-xl h-32 flex flex-col items-center justify-center text-xs hover:opacity-80" style="background: var(--color-coral-soft); color: #C2410C;"><span class="text-2xl">📄</span><span>{p.transfer.label}</span></a>}
+            {p.transfer.kind === 'external' && <a href={p.transfer.href} target="_blank" class="block rounded-xl h-32 flex flex-col items-center justify-center text-xs hover:opacity-80" style="background: var(--color-violeta-soft); color: #4338CA;"><span class="text-2xl">🔗</span><span>{p.transfer.label}</span></a>}
+            {p.transfer.kind === 'none' && <div class="bg-[var(--color-hielo)] border border-dashed border-[var(--color-claro)] rounded-xl h-32 flex items-center justify-center text-humo text-xs">sin transfer</div>}
+          </div>
+        </div>
+      </article>
+    ))}
+    {pagos.length === 0 && <p class="text-humo text-sm">Sin pagos registrados.</p>}
+  </div>
+</Layout>
